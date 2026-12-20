@@ -68,6 +68,8 @@
         position: absolute; inset: -40px; pointer-events: none; opacity: .07;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
       }
+      /* portrait-only film card frame (JS draws the same rect on canvas) */
+      #filmframe { display: none; }
       .chapter {
         position: absolute;
         left: max(clamp(20px, 6vw, 84px), env(safe-area-inset-left, 0px));
@@ -223,6 +225,55 @@
         #dots button { min-height: 30px; }
       }
 
+      /* ---------- portrait phones: LP layout ----------
+         The landscape film is never centre-cropped into a narrow slit.
+         Instead it sits in one fixed-size card (same size in every scene,
+         so nothing ever jumps) over a blurred extension of the same
+         frame, and the copy lives below the card, never over the subject.
+         The JS portrait branch draws exactly this rect. */
+      @media (max-aspect-ratio: 23 / 25) {
+        #stage {
+          --film-top: clamp(56px, 7.5svh, 84px);
+          --film-h: min(105.26vw, 46svh);
+          --film-w: calc(var(--film-h) * 0.95);
+        }
+        #filmframe {
+          display: block; position: absolute; pointer-events: none;
+          top: var(--film-top); left: 50%; transform: translateX(-50%);
+          width: var(--film-w); height: var(--film-h);
+          border: 1px solid rgba(247, 244, 234, .28); border-radius: 14px;
+          box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+        }
+        .scrim {
+          background:
+            linear-gradient(to top, rgba(8, 14, 11, .72) 0%, rgba(8, 14, 11, 0) 46%),
+            linear-gradient(to bottom, rgba(8, 14, 11, .3) 0%, rgba(8, 14, 11, 0) 20%);
+        }
+        #glow {
+          background: radial-gradient(80% 40% at 50% 31%, rgba(255, 214, 150, .55) 0%, rgba(255, 190, 110, .18) 46%, rgba(255, 180, 100, 0) 72%);
+        }
+        .chapter, .chapter.title {
+          top: calc(var(--film-top) + var(--film-h) + 26px);
+          bottom: auto;
+        }
+        .chapter .no { margin-bottom: 10px; }
+        .chapter h2 { font-size: clamp(26px, 7vw, 34px); }
+        .chapter p { margin-top: 10px; font-size: 14.5px; line-height: 1.75; }
+        .chapter.title h1 { font-size: clamp(34px, 9.5vw, 44px); }
+        .chapter.title .sub { margin-top: 12px; font-size: 14px; line-height: 1.75; }
+        .chapter.finale h2 { font-size: clamp(44px, 13vw, 64px); }
+        .chapter.finale p { font-size: 15px; }
+        .cue {
+          bottom: auto;
+          top: calc(env(safe-area-inset-top, 0px) + 16px);
+          font-size: 11px;
+        }
+        .cue .bar { display: none; }
+        .cue::after { content: " ↓"; letter-spacing: 0; }
+        #dots button { min-width: 40px; min-height: 40px; }
+        #dots button i { width: 8px; height: 8px; }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         html { scroll-behavior: auto; }
         .cue .bar { animation: none; }
@@ -247,6 +298,7 @@
         <div class="scrim"></div>
         <div id="glow"></div>
         <div class="grain"></div>
+        <div id="filmframe" aria-hidden="true"></div>
 
         <div class="chapter title" data-from="0" data-to="0.055">
           <span class="no">SHARE HOUSE TD9</span>
@@ -487,13 +539,53 @@
         /* warm light spilling out as the door opens */
         var glowKeys = [[0, 0], [.65, 0], [.695, .5], [.72, .28], [.77, 0], [1, 0]];
 
+        /* --- portrait phones only (landscape / PC keep the keys above) ---
+           The film card never changes size or zoom; only the crop centre
+           travels, following each scene's subject: street -> blue door ->
+           bicycles -> green stairs (right to left as the camera turns) ->
+           frosted door -> chalkboard -> living room -> the welcome.
+           Every key is interpolated over a long scroll span, so the crop
+           glides instead of cutting. */
+        var focalPortraitKeys = [
+          [0, .56], [.07, .52], [.11, .62], [.15, .54], [.19, .55],
+          [.22, .60], [.26, .54], [.30, .66], [.34, .50], [.38, .36],
+          [.44, .29], [.52, .28], [.555, .38], [.60, .46], [.645, .50],
+          [.69, .50], [.745, .46], [.79, .50], [.85, .66], [.88, .55],
+          [.92, .48], [.96, .54], [1, .56]
+        ];
+        /* portrait also starts a few frames in, where the shopping street
+           and the building are already readable, instead of opening on a
+           close-up of paving; it rejoins the shared warp by the exterior */
+        var warpPortraitKeys = [
+          [0, 7], [.07, 11], [.11, 17], [.17, 26], [.22, 35], [.26, 41],
+          [.30, 44], [.335, 46], [.52, 62], [.555, 68], [.585, 72],
+          [.615, 79], [.645, 83], [.705, 85.5], [.745, 88.5], [.79, 93],
+          [.85, 100], [.905, 105.5], [1, 115]
+        ];
+        /* gentle roll correction (degrees) for the handheld tilt: the
+           exterior, chalkboard and living-room horizons slope down to the
+           right, so those scenes rotate back a touch; the stairs and door
+           are near level and stay put. Interpolated like the focal keys. */
+        var rotPortraitKeys = [
+          [0, -0.8], [.11, -1.2], [.22, -0.8], [.30, -0.4], [.44, 0],
+          [.60, -0.3], [.69, -0.8], [.79, -1.4], [.92, -1.6], [1, -1.6]
+        ];
+
         var W = 0, H = 0;
+        /* portrait film-card rect; mirrors the CSS custom properties in the
+           portrait media query so canvas, frame border and copy line up */
+        var portrait = false, filmX = 0, filmY = 0, filmW = 0, filmH = 0;
         function resize() {
           var dpr = Math.min(window.devicePixelRatio || 1, 2);
           W = canvas.clientWidth; H = canvas.clientHeight;
           canvas.width = Math.round(W * dpr);
           canvas.height = Math.round(H * dpr);
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          portrait = W / H < 0.92;
+          filmH = Math.min(W / 0.95, H * 0.46);
+          filmW = filmH * 0.95;
+          filmX = (W - filmW) / 2;
+          filmY = Math.min(84, Math.max(56, H * 0.075));
         }
         window.addEventListener("resize", resize);
         window.addEventListener("orientationchange", function () {
@@ -501,10 +593,61 @@
         });
         resize();
 
+        /* tiny offscreen used to blur the portrait background extension:
+           draw the tile small, then upscale it smooth over the whole stage */
+        var blurCanvas = document.createElement("canvas");
+        blurCanvas.width = 48; blurCanvas.height = 27;
+        var blurCtx = blurCanvas.getContext("2d");
+
         function drawCover(g, p, alpha) {
           var sheet = sheetImgs[Math.floor(g / PER_SHEET)];
           var idx = g % PER_SHEET;
           var sx = (idx % COLS) * TILE_W, sy = Math.floor(idx / COLS) * TILE_H;
+          if (portrait) {
+            /* blurred, darkened extension of the same frame fills the stage */
+            blurCtx.clearRect(0, 0, 48, 27);
+            blurCtx.drawImage(sheet, sx, sy, TILE_W, TILE_H, 0, 0, 48, 27);
+            blurCtx.fillStyle = "rgba(9, 15, 12, .46)";
+            blurCtx.fillRect(0, 0, 48, 27);
+            var bs = Math.max(W / 48, H / 27) * 1.12;
+            /* clip the extension to outside the card, so crossfading
+               frames never wash blur over the film itself */
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, W, H);
+            if (ctx.roundRect) ctx.roundRect(filmX, filmY, filmW, filmH, 14);
+            else ctx.rect(filmX, filmY, filmW, filmH);
+            ctx.clip("evenodd");
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(blurCanvas, (W - 48 * bs) / 2, (H - 27 * bs) / 2, 48 * bs, 27 * bs);
+            ctx.restore();
+            ctx.globalAlpha = 1;
+            /* the film itself: fixed card, fixed zoom (1.04 leaves headroom
+               so the roll correction never shows a black corner), crop
+               centre gliding along the portrait focal keys. About half the
+               frame's width and all of its height stay visible. */
+            var scaleP = filmH / TILE_H * 1.04;
+            var dwP = TILE_W * scaleP, dhP = TILE_H * scaleP;
+            var dxP = filmX + filmW / 2 - dwP * track(focalPortraitKeys, p);
+            dxP = Math.min(filmX, Math.max(filmX + filmW - dwP, dxP));
+            var dyP = filmY + (filmH - dhP) / 2;
+            if (p > 0.335 && p < 0.52 && !reduced) {
+              dyP += Math.sin((p - 0.335) / 0.185 * Math.PI * 2 * 11) * 2.5;
+            }
+            ctx.save();
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(filmX, filmY, filmW, filmH, 14);
+            else ctx.rect(filmX, filmY, filmW, filmH);
+            ctx.clip();
+            ctx.translate(filmX + filmW / 2, filmY + filmH / 2);
+            ctx.rotate(track(rotPortraitKeys, p) * Math.PI / 180);
+            ctx.translate(-(filmX + filmW / 2), -(filmY + filmH / 2));
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(sheet, sx, sy, TILE_W, TILE_H, dxP, dyP, dwP, dhP);
+            ctx.restore();
+            ctx.globalAlpha = 1;
+            return;
+          }
           var scale = Math.max(W / TILE_W, H / TILE_H) * track(zoomKeys, p);
           var dw = TILE_W * scale, dh = TILE_H * scale;
           var dx = Math.min(0, Math.max(W - dw, W / 2 - dw * track(focalKeys, p)));
@@ -573,7 +716,7 @@
 
           ctx.fillStyle = "#101613";
           ctx.fillRect(0, 0, W, H);
-          var exact = track(warpKeys, p);
+          var exact = track(portrait ? warpPortraitKeys : warpKeys, p);
           var i0 = Math.floor(exact), frac = exact - i0;
           var a = nearestLoaded(i0);
           if (a >= 0) {
