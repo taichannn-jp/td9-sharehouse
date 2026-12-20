@@ -1,0 +1,8 @@
+{
+  "appId": "com.taichannn.td9sharehouse",
+  "appName": "シェアハウスTD9",
+  "webDir": ".",
+  "server": {
+    "androidScheme": "https"
+  }
+}
